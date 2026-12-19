@@ -11,7 +11,7 @@ use crate::types::{
     Cipher, CreateFileAttr, DirEntry, DirEntryPlus, FileAttr, PyFsError, SetFileAttr,
 };
 use rencfs::encryptedfs::{
-    CopyFileRangeReq, EncryptedFs as RustEncryptedFs, FsResult, PasswordProvider,
+    CopyFileRangeReq, EncryptedFs as RustEncryptedFs, FsError, FsResult, PasswordProvider,
 };
 /// Largest buffer allocated for one call into the core. `read()` and `copy_file_range()`
 /// work in chunks of this size, so a wrong or huge `size` can never trigger a huge allocation.
@@ -157,16 +157,18 @@ impl EncryptedFs {
             // and only keep what the file really has
             let mut out = Vec::new();
             let mut chunk = vec![0_u8; size.min(CHUNK_SIZE)];
-            while out.len() < size {
+            // call the core at least once, so an invalid handle is reported
+            // even when there is nothing to read
+            loop {
                 let want = (size - out.len()).min(CHUNK_SIZE);
                 let len = self
                     .inner
                     .read(ino, offset + out.len() as u64, &mut chunk[..want], handle)
                     .await?;
-                if len == 0 {
+                out.extend_from_slice(&chunk[..len]);
+                if len == 0 || out.len() >= size {
                     break;
                 }
-                out.extend_from_slice(&chunk[..len]);
             }
             Ok(out)
         })?;
@@ -235,9 +237,21 @@ impl EncryptedFs {
                 .size
                 .saturating_sub(src_offset);
             let size = size.min(usize::try_from(available).unwrap_or(usize::MAX));
-            // the core allocates a buffer of the requested size, so copy in chunks
+            // copying in chunks would overwrite source bytes before they are read
+            // when both ranges are in the same file and overlap
+            let len = size as u64;
+            if src_ino == dest_ino
+                && src_offset < dest_offset.saturating_add(len)
+                && dest_offset < src_offset.saturating_add(len)
+            {
+                return Err(FsError::InvalidInput(
+                    "source and destination ranges overlap in the same file",
+                ));
+            }
+            // the core allocates a buffer of the requested size, so copy in chunks,
+            // and call it at least once so its checks run even when there is nothing to copy
             let mut copied = 0_usize;
-            while copied < size {
+            loop {
                 let req = CopyFileRangeReq::builder()
                     .src_ino(src_ino)
                     .src_offset(src_offset + copied as u64)
@@ -250,10 +264,10 @@ impl EncryptedFs {
                     .inner
                     .copy_file_range(&req, (size - copied).min(CHUNK_SIZE))
                     .await?;
-                if len == 0 {
+                copied += len;
+                if len == 0 || copied >= size {
                     break;
                 }
-                copied += len;
             }
             Ok(copied)
         })

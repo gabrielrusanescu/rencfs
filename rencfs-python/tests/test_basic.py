@@ -253,3 +253,34 @@ def test_copy_file_range_ignores_wrong_size(fs):
     fs.release(dest_handle)
     fs.release(src_handle)
     assert read_file(fs, dest_attr.ino, 100) == b"abc"
+
+def test_read_empty_file_checks_handle(fs):
+    _, attr = fs.create(ROOT_INO, "empty.txt", file_attr(), False, False)
+    with pytest.raises(OSError) as err:
+        fs.read(attr.ino, 0, 1, 424242)
+    assert err.value.errno == errno.EBADF
+
+
+def test_copy_file_range_empty_source_read_only(tmp_path):
+    rw = EncryptedFs(str(tmp_path), PASSWORD, Cipher.Aes256Gcm, False)
+    _, src = rw.create(ROOT_INO, "empty_src.txt", file_attr(), False, False)
+    _, dest = rw.create(ROOT_INO, "empty_dest.txt", file_attr(), False, False)
+    del rw
+    ro = EncryptedFs(str(tmp_path), PASSWORD, Cipher.Aes256Gcm, True)
+    handle = ro.open(src.ino, True, False)
+    with pytest.raises(PermissionError):
+        ro.copy_file_range(src.ino, 0, dest.ino, 0, 10, handle, handle)
+    ro.release(handle)
+
+
+def test_copy_file_range_rejects_overlap_in_same_file(fs):
+    ino = write_file(fs, "overlap.txt", b"0123456789")
+    read_handle = fs.open(ino, True, False)
+    write_handle = fs.open(ino, False, True)
+    with pytest.raises(ValueError):
+        fs.copy_file_range(ino, 0, ino, 5, 10, read_handle, write_handle)
+    # ranges that do not overlap still work
+    assert fs.copy_file_range(ino, 0, ino, 10, 5, read_handle, write_handle) == 5
+    fs.release(write_handle)
+    fs.release(read_handle)
+    assert read_file(fs, ino, 100) == b"012345678901234"
