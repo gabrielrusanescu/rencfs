@@ -235,7 +235,6 @@ impl EncryptedFs {
                 .size
                 .saturating_sub(src_offset);
             let size = size.min(usize::try_from(available).unwrap_or(usize::MAX));
-            //self.inner.copy_file_range(&req, size).await
             // the core allocates a buffer of the requested size, so copy in chunks
             let mut copied = 0_usize;
             while copied < size {
