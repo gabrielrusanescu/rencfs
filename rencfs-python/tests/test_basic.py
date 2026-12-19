@@ -234,6 +234,7 @@ def test_set_attr_timestamp_out_of_range(fs):
     with pytest.raises(ValueError):
         fs.set_attr(ino, SetFileAttr(mtime=2**64 - 1))
 
+
 def test_read_ignores_wrong_size(fs):
     # set_attr can record any size without changing the content,
     # read() must not allocate based on it (this used to abort the interpreter)

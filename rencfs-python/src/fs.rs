@@ -226,15 +226,6 @@ impl EncryptedFs {
         src_fh: u64,
         dest_fh: u64,
     ) -> PyResult<usize> {
-        /*let req = CopyFileRangeReq::builder()
-            .src_ino(src_ino)
-            .src_offset(src_offset)
-            .dest_ino(dest_ino)
-            .dest_offset(dest_offset)
-            .src_fh(src_fh)
-            .dest_fh(dest_fh)
-            .build();
-        */
         run(py, async {
             // never allocate more than what the source can still provide
             let available = self

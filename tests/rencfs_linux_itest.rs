@@ -90,13 +90,6 @@ fn it_create_write_rename_read_delete() {
     file1
         .write_all(WRITTEN_TEXT.as_bytes())
         .expect("failed to write to file");
-    /*
-    // closing the file flushes it
-    drop(file1);
-
-    fs::rename(f1_path, f1_renamed_path).expect("failed to rename file");
-    assert!(!f1_path.exists(), "old name should be gone after rename");
-    */
     // rename while the file is still open
     fs::rename(f1_path, f1_renamed_path).expect("failed to rename file");
     assert!(!f1_path.exists(), "old name should be gone after rename");
