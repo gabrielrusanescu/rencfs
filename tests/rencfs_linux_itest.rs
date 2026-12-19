@@ -73,7 +73,7 @@ fn it_create_and_rename_file() {
 #[serial]
 fn it_create_write_rename_read_delete() {
     const WRITTEN_TEXT: &str = "the quick brown fox jumps over the lazy dog";
-
+    const APPENDED_TEXT: &str = ", then the bear wakes up";
     let _guard = TestGuard::setup();
     let test_folder = format!("{MOUNT_PATH}/random");
     let test_file1 = format!("{MOUNT_PATH}/random/initial.txt");
@@ -90,17 +90,33 @@ fn it_create_write_rename_read_delete() {
     file1
         .write_all(WRITTEN_TEXT.as_bytes())
         .expect("failed to write to file");
+    /*
     // closing the file flushes it
     drop(file1);
 
     fs::rename(f1_path, f1_renamed_path).expect("failed to rename file");
     assert!(!f1_path.exists(), "old name should be gone after rename");
+    */
+    // rename while the file is still open
+    fs::rename(f1_path, f1_renamed_path).expect("failed to rename file");
+    assert!(!f1_path.exists(), "old name should be gone after rename");
+
+    // the open handle must keep working after the rename
+    file1
+        .write_all(APPENDED_TEXT.as_bytes())
+        .expect("failed to write through the handle after rename");
+    // closing the file flushes it
+    drop(file1);
 
     let _file2 = File::create_new(f2_path).expect("failed to create second file");
 
     // the content must survive the rename
     let content = fs::read_to_string(f1_renamed_path).expect("failed to read renamed file");
-    assert_eq!(content, WRITTEN_TEXT, "file content mismatch");
+    assert_eq!(
+        content,
+        format!("{WRITTEN_TEXT}{APPENDED_TEXT}"),
+        "file content mismatch"
+    );
 
     // only the files this test created are left in its directory, no temp or stale entries
     let mut entries: Vec<String> = fs::read_dir(tf_path)
@@ -133,4 +149,25 @@ fn it_create_empty_dir_check_attr() {
     );
 
     fs::remove_dir_all(tfd_path).expect("failed to delete directory");
+}
+
+#[test]
+#[serial]
+fn it_copy_file_larger_than_one_block() {
+    let _guard = TestGuard::setup();
+    let src = format!("{MOUNT_PATH}/big_src.bin");
+    let dest = format!("{MOUNT_PATH}/big_dest.bin");
+    // larger than one 256 KB block; 251 is prime so no two blocks have the same content
+    let data: Vec<u8> = (0..251_u8).cycle().take(700 * 1024 + 13).collect();
+    fs::write(&src, &data).expect("failed to write source file");
+
+    // std::fs::copy uses copy_file_range on Linux
+    let copied = fs::copy(&src, &dest).expect("failed to copy file");
+    assert_eq!(copied, data.len() as u64);
+    let back = fs::read(&dest).expect("failed to read copy");
+    assert_eq!(back.len(), data.len(), "copy has the wrong size");
+    assert!(back == data, "copy has the wrong content");
+
+    fs::remove_file(&src).expect("failed to delete source file");
+    fs::remove_file(&dest).expect("failed to delete copy");
 }

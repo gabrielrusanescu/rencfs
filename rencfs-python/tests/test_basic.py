@@ -233,3 +233,22 @@ def test_set_attr_timestamp_out_of_range(fs):
     assert fs.get_attr(ino).mtime == 4_000_000_000
     with pytest.raises(ValueError):
         fs.set_attr(ino, SetFileAttr(mtime=2**64 - 1))
+
+def test_read_ignores_wrong_size(fs):
+    # set_attr can record any size without changing the content,
+    # read() must not allocate based on it (this used to abort the interpreter)
+    ino = write_file(fs, "fake_size.txt", b"abc")
+    fs.set_attr(ino, SetFileAttr(size=2**62))
+    assert read_file(fs, ino, 2**46) == b"abc"
+
+
+def test_copy_file_range_ignores_wrong_size(fs):
+    src = write_file(fs, "fake_src.txt", b"abc")
+    fs.set_attr(src, SetFileAttr(size=2**62))
+    dest_handle, dest_attr = fs.create(ROOT_INO, "fake_dest.txt", file_attr(), False, True)
+    src_handle = fs.open(src, True, False)
+    assert fs.copy_file_range(src, 0, dest_attr.ino, 0, 2**46, src_handle, dest_handle) == 3
+    fs.flush(dest_handle)
+    fs.release(dest_handle)
+    fs.release(src_handle)
+    assert read_file(fs, dest_attr.ino, 100) == b"abc"

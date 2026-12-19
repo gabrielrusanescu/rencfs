@@ -2661,7 +2661,7 @@ pub async fn write_all_bytes_to_fs(
 ) -> FsResult<()> {
     let mut pos = 0_usize;
     loop {
-        let len = fs.write(ino, offset, &buf[pos..], fh).await?;
+        let len = fs.write(ino, offset + pos as u64, &buf[pos..], fh).await?;
         pos += len;
         if pos == buf.len() {
             break;

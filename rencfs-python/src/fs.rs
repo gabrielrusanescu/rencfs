@@ -13,7 +13,9 @@ use crate::types::{
 use rencfs::encryptedfs::{
     CopyFileRangeReq, EncryptedFs as RustEncryptedFs, FsResult, PasswordProvider,
 };
-
+/// Largest buffer allocated for one call into the core. `read()` and `copy_file_range()`
+/// work in chunks of this size, so a wrong or huge `size` can never trigger a huge allocation.
+const CHUNK_SIZE: usize = 1024 * 1024;
 /// One runtime shared by all `EncryptedFs` instances, same approach as `java-bridge`.
 static RT: LazyLock<Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
@@ -151,10 +153,22 @@ impl EncryptedFs {
             // never allocate more than what the file can still provide
             let available = self.inner.get_attr(ino).await?.size.saturating_sub(offset);
             let size = size.min(usize::try_from(available).unwrap_or(usize::MAX));
-            let mut buf = vec![0_u8; size];
-            let len = self.inner.read(ino, offset, &mut buf, handle).await?;
-            buf.truncate(len);
-            Ok(buf)
+            // the recorded size can be wrong (`set_attr` can set any size), so read in chunks
+            // and only keep what the file really has
+            let mut out = Vec::new();
+            let mut chunk = vec![0_u8; size.min(CHUNK_SIZE)];
+            while out.len() < size {
+                let want = (size - out.len()).min(CHUNK_SIZE);
+                let len = self
+                    .inner
+                    .read(ino, offset + out.len() as u64, &mut chunk[..want], handle)
+                    .await?;
+                if len == 0 {
+                    break;
+                }
+                out.extend_from_slice(&chunk[..len]);
+            }
+            Ok(out)
         })?;
         Ok(PyBytes::new(py, &buf))
     }
@@ -212,7 +226,7 @@ impl EncryptedFs {
         src_fh: u64,
         dest_fh: u64,
     ) -> PyResult<usize> {
-        let req = CopyFileRangeReq::builder()
+        /*let req = CopyFileRangeReq::builder()
             .src_ino(src_ino)
             .src_offset(src_offset)
             .dest_ino(dest_ino)
@@ -220,6 +234,7 @@ impl EncryptedFs {
             .src_fh(src_fh)
             .dest_fh(dest_fh)
             .build();
+        */
         run(py, async {
             // never allocate more than what the source can still provide
             let available = self
@@ -229,7 +244,28 @@ impl EncryptedFs {
                 .size
                 .saturating_sub(src_offset);
             let size = size.min(usize::try_from(available).unwrap_or(usize::MAX));
-            self.inner.copy_file_range(&req, size).await
+            //self.inner.copy_file_range(&req, size).await
+            // the core allocates a buffer of the requested size, so copy in chunks
+            let mut copied = 0_usize;
+            while copied < size {
+                let req = CopyFileRangeReq::builder()
+                    .src_ino(src_ino)
+                    .src_offset(src_offset + copied as u64)
+                    .dest_ino(dest_ino)
+                    .dest_offset(dest_offset + copied as u64)
+                    .src_fh(src_fh)
+                    .dest_fh(dest_fh)
+                    .build();
+                let len = self
+                    .inner
+                    .copy_file_range(&req, (size - copied).min(CHUNK_SIZE))
+                    .await?;
+                if len == 0 {
+                    break;
+                }
+                copied += len;
+            }
+            Ok(copied)
         })
     }
 
